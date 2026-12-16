@@ -1,118 +1,119 @@
 "use server";
 
-import { createAdminClient, createSessionClient } from "@/lib/appwrite";
-import { InputFile } from "node-appwrite/file";
-import { appwriteConfig } from "@/lib/appwrite/config";
-import { ID, Models, Query } from "node-appwrite";
+import { createSessionClient } from "@/lib/supabase/server";
+import { supabaseConfig } from "@/lib/supabase/config";
+import { mapFileRow, type FileRow } from "@/lib/supabase/mappers";
 import { constructFileUrl, getFileType, parseStringify } from "@/lib/utils";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/actions/user.actions";
+
+const FILE_SELECT =
+  "*, owner:users!files_owner_id_fkey(id, full_name, email, avatar)";
+
+const SORT_COLUMN_MAP: Record<string, string> = {
+  $createdAt: "created_at",
+  createdAt: "created_at",
+  created_at: "created_at",
+  name: "name",
+  size: "size",
+};
 
 const handleError = (error: unknown, message: string) => {
   console.log(error, message);
   throw error;
 };
 
-export const uploadFile = async ({
-  file,
-  ownerId,
-  accountId,
-  path,
-}: UploadFileProps) => {
-  const { storage, databases } = await createAdminClient();
+const sanitizeStorageFileName = (fileName: string) =>
+  fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+
+export const uploadFile = async ({ file, path }: UploadFileProps) => {
+  const supabase = await createSessionClient();
 
   try {
-    const inputFile = InputFile.fromBuffer(file, file.name);
+    const currentUser = await getCurrentUser();
+    if (!currentUser) throw new Error("User is not authenticated.");
 
-    const bucketFile = await storage.createFile(
-      appwriteConfig.bucketId,
-      ID.unique(),
-      inputFile,
-    );
+    const storagePath = `${currentUser.id}/${crypto.randomUUID()}-${sanitizeStorageFileName(file.name)}`;
+    const fileBuffer = Buffer.from(await file.arrayBuffer());
 
-    const fileDocument = {
-      type: getFileType(bucketFile.name).type,
-      name: bucketFile.name,
-      url: constructFileUrl(bucketFile.$id),
-      extension: getFileType(bucketFile.name).extension,
-      size: bucketFile.sizeOriginal,
-      owner: ownerId,
-      accountId,
-      users: [],
-      bucketFileId: bucketFile.$id,
-    };
-
-    const newFile = await databases
-      .createDocument(
-        appwriteConfig.databaseId,
-        appwriteConfig.filesCollectionId,
-        ID.unique(),
-        fileDocument,
-      )
-      .catch(async (error: unknown) => {
-        await storage.deleteFile(appwriteConfig.bucketId, bucketFile.$id);
-        handleError(error, "Failed to create file document");
+    const { error: uploadError } = await supabase.storage
+      .from(supabaseConfig.bucketId)
+      .upload(storagePath, fileBuffer, {
+        contentType: file.type || "application/octet-stream",
+        upsert: false,
       });
 
+    if (uploadError) throw uploadError;
+
+    const { type, extension } = getFileType(file.name);
+    const fileRecord = {
+      type,
+      name: file.name,
+      url: constructFileUrl(storagePath),
+      extension,
+      size: file.size,
+      owner_id: currentUser.id,
+      account_id: currentUser.id,
+      users: [],
+      storage_path: storagePath,
+    };
+
+    const { data: newFile, error: insertError } = await supabase
+      .from("files")
+      .insert(fileRecord)
+      .select(FILE_SELECT)
+      .single();
+
+    if (insertError || !newFile) {
+      await supabase.storage
+        .from(supabaseConfig.bucketId)
+        .remove([storagePath]);
+      handleError(insertError, "Failed to create file record");
+    }
+
     revalidatePath(path);
-    return parseStringify(newFile);
+    return parseStringify(mapFileRow(newFile as FileRow));
   } catch (error) {
     handleError(error, "Failed to upload file");
   }
 };
 
-const createQueries = (
-  currentUser: Models.Document,
-  types: string[],
-  searchText: string,
-  sort: string,
-  limit?: number,
-) => {
-  const queries = [
-    Query.or([
-      Query.equal("owner", [currentUser.$id]),
-      Query.contains("users", [currentUser.email]),
-    ]),
-  ];
-
-  if (types.length > 0) queries.push(Query.equal("type", types));
-  if (searchText) queries.push(Query.contains("name", searchText));
-  if (limit) queries.push(Query.limit(limit));
-
-  if (sort) {
-    const [sortBy, orderBy] = sort.split("-");
-
-    queries.push(
-      orderBy === "asc" ? Query.orderAsc(sortBy) : Query.orderDesc(sortBy),
-    );
-  }
-
-  return queries;
-};
-
 export const getFiles = async ({
   types = [],
   searchText = "",
-  sort = "$createdAt-desc",
+  sort = "created_at-desc",
   limit,
 }: GetFilesProps) => {
-  const { databases } = await createAdminClient();
+  const supabase = await createSessionClient();
 
   try {
     const currentUser = await getCurrentUser();
-
     if (!currentUser) throw new Error("User not found");
 
-    const queries = createQueries(currentUser, types, searchText, sort, limit);
+    // RLS enforces (owner_id = auth.uid() OR email in users)
+    let query = supabase.from("files").select(FILE_SELECT, { count: "exact" });
 
-    const files = await databases.listDocuments(
-      appwriteConfig.databaseId,
-      appwriteConfig.filesCollectionId,
-      queries,
-    );
+    if (types.length > 0) {
+      query = query.in("type", types);
+    }
 
-    console.log({ files });
-    return parseStringify(files);
+    if (searchText) {
+      query = query.ilike("name", `%${searchText}%`);
+    }
+
+    const [rawSortBy, orderBy] = (sort || "created_at-desc").split("-");
+    const sortColumn = SORT_COLUMN_MAP[rawSortBy] || "created_at";
+    query = query.order(sortColumn, { ascending: orderBy === "asc" });
+
+    if (limit) {
+      query = query.limit(limit);
+    }
+
+    const { data, count, error } = await query;
+    if (error) throw error;
+
+    const documents = (data ?? []).map((row) => mapFileRow(row as FileRow));
+    return parseStringify({ documents, total: count ?? documents.length });
   } catch (error) {
     handleError(error, "Failed to get files");
   }
@@ -124,21 +125,26 @@ export const renameFile = async ({
   extension,
   path,
 }: RenameFileProps) => {
-  const { databases } = await createAdminClient();
+  const supabase = await createSessionClient();
 
   try {
-    const newName = `${name}.${extension}`;
-    const updatedFile = await databases.updateDocument(
-      appwriteConfig.databaseId,
-      appwriteConfig.filesCollectionId,
-      fileId,
-      {
-        name: newName,
-      },
-    );
+    const trimmedName = name.trim();
+    const newName =
+      extension && !trimmedName.endsWith(`.${extension}`)
+        ? `${trimmedName}.${extension}`
+        : trimmedName;
+
+    const { data: updatedFile, error } = await supabase
+      .from("files")
+      .update({ name: newName })
+      .eq("id", fileId)
+      .select(FILE_SELECT)
+      .single();
+
+    if (error) throw error;
 
     revalidatePath(path);
-    return parseStringify(updatedFile);
+    return parseStringify(mapFileRow(updatedFile as FileRow));
   } catch (error) {
     handleError(error, "Failed to rename file");
   }
@@ -149,62 +155,77 @@ export const updateFileUsers = async ({
   emails,
   path,
 }: UpdateFileUsersProps) => {
-  const { databases } = await createAdminClient();
+  const supabase = await createSessionClient();
 
   try {
-    const updatedFile = await databases.updateDocument(
-      appwriteConfig.databaseId,
-      appwriteConfig.filesCollectionId,
-      fileId,
-      {
-        users: emails,
-      },
+    const cleanedEmails = Array.from(
+      new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean)),
     );
 
+    const { data: updatedFile, error } = await supabase
+      .from("files")
+      .update({ users: cleanedEmails })
+      .eq("id", fileId)
+      .select(FILE_SELECT)
+      .single();
+
+    if (error) throw error;
+
     revalidatePath(path);
-    return parseStringify(updatedFile);
+    return parseStringify(mapFileRow(updatedFile as FileRow));
   } catch (error) {
-    handleError(error, "Failed to rename file");
+    handleError(error, "Failed to update shared users");
   }
 };
 
 export const deleteFile = async ({
   fileId,
-  bucketFileId,
+  storagePath,
   path,
 }: DeleteFileProps) => {
-  const { databases, storage } = await createAdminClient();
+  const supabase = await createSessionClient();
 
   try {
-    const deletedFile = await databases.deleteDocument(
-      appwriteConfig.databaseId,
-      appwriteConfig.filesCollectionId,
-      fileId,
-    );
+    const { data: deletedFile, error } = await supabase
+      .from("files")
+      .delete()
+      .eq("id", fileId)
+      .select("storage_path")
+      .single();
 
-    if (deletedFile) {
-      await storage.deleteFile(appwriteConfig.bucketId, bucketFileId);
+    if (error) throw error;
+
+    const pathToRemove = deletedFile?.storage_path || storagePath;
+    if (pathToRemove) {
+      const { error: storageError } = await supabase.storage
+        .from(supabaseConfig.bucketId)
+        .remove([pathToRemove]);
+
+      if (storageError) {
+        console.log(storageError, "Failed to remove file from storage");
+      }
     }
 
     revalidatePath(path);
     return parseStringify({ status: "success" });
   } catch (error) {
-    handleError(error, "Failed to rename file");
+    handleError(error, "Failed to delete file");
   }
 };
 
 // ============================== TOTAL FILE SPACE USED
 export async function getTotalSpaceUsed() {
   try {
-    const { databases } = await createSessionClient();
+    const supabase = await createSessionClient();
     const currentUser = await getCurrentUser();
     if (!currentUser) throw new Error("User is not authenticated.");
 
-    const files = await databases.listDocuments(
-      appwriteConfig.databaseId,
-      appwriteConfig.filesCollectionId,
-      [Query.equal("owner", [currentUser.$id])],
-    );
+    const { data: files, error } = await supabase
+      .from("files")
+      .select("type, size, updated_at")
+      .eq("owner_id", currentUser.id);
+
+    if (error) throw error;
 
     const totalSpace = {
       image: { size: 0, latestDate: "" },
@@ -216,21 +237,22 @@ export async function getTotalSpaceUsed() {
       all: 2 * 1024 * 1024 * 1024 /* 2GB available bucket storage */,
     };
 
-    files.documents.forEach((file) => {
+    (files ?? []).forEach((file) => {
       const fileType = file.type as FileType;
-      totalSpace[fileType].size += file.size;
-      totalSpace.used += file.size;
+      const fileSize = Number(file.size) || 0;
+      totalSpace[fileType].size += fileSize;
+      totalSpace.used += fileSize;
 
       if (
         !totalSpace[fileType].latestDate ||
-        new Date(file.$updatedAt) > new Date(totalSpace[fileType].latestDate)
+        new Date(file.updated_at) > new Date(totalSpace[fileType].latestDate)
       ) {
-        totalSpace[fileType].latestDate = file.$updatedAt;
+        totalSpace[fileType].latestDate = file.updated_at;
       }
     });
 
     return parseStringify(totalSpace);
   } catch (error) {
-    handleError(error, "Error calculating total space used:, ");
+    handleError(error, "Error calculating total space used");
   }
 }

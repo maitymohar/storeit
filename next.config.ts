@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  // @ts-expect-error - eslint property is missing from NextConfig in this Next.js version
   eslint: {
     ignoreDuringBuilds: true,
   },
@@ -24,7 +25,7 @@ const nextConfig: NextConfig = {
       },
       {
         protocol: "https",
-        hostname: "cloud.appwrite.io",
+        hostname: "**.supabase.co",
       },
     ],
   },

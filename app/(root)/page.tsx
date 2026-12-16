@@ -1,7 +1,5 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Models } from "node-appwrite";
-
 import ActionDropdown from "@/components/ActionDropdown";
 import { Chart } from "@/components/Chart";
 import { FormattedDateTime } from "@/components/FormattedDateTime";
@@ -64,12 +62,12 @@ const Dashboard = async () => {
         <h2 className="h3 xl:h2 text-light-100">Recent files uploaded</h2>
         {files.documents.length > 0 ? (
           <ul className="mt-5 flex flex-col gap-5">
-            {files.documents.map((file: Models.Document) => (
+            {files.documents.map((file: FileDocument) => (
               <Link
                 href={file.url}
                 target="_blank"
                 className="flex items-center gap-3"
-                key={file.$id}
+                key={file.id}
               >
                 <Thumbnail
                   type={file.type}
@@ -81,7 +79,7 @@ const Dashboard = async () => {
                   <div className="flex flex-col gap-1">
                     <p className="recent-file-name">{file.name}</p>
                     <FormattedDateTime
-                      date={file.$createdAt}
+                      date={file.createdAt}
                       className="caption"
                     />
                   </div>

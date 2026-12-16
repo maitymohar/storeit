@@ -2,6 +2,39 @@
 
 declare type FileType = "document" | "image" | "video" | "audio" | "other";
 
+declare interface UserDocument {
+  id: string;
+  accountId: string;
+  fullName: string;
+  email: string;
+  avatar: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+declare interface FileOwner {
+  id: string;
+  fullName: string;
+  email: string;
+  avatar: string;
+}
+
+declare interface FileDocument {
+  id: string;
+  type: FileType;
+  name: string;
+  url: string;
+  extension: string;
+  size: number;
+  ownerId: string;
+  accountId: string;
+  users: string[];
+  storagePath: string;
+  createdAt: string;
+  updatedAt: string;
+  owner: FileOwner;
+}
+
 declare interface ActionType {
   label: string;
   icon: string;
@@ -9,7 +42,7 @@ declare interface ActionType {
 }
 
 declare interface SearchParamProps {
-  params?: Promise<SegmentParams>;
+  params?: Promise<{ [key: string]: string | string[] | undefined }>;
   searchParams?: Promise<{ [key: string]: string | string[] | undefined }>;
 }
 
@@ -38,7 +71,7 @@ declare interface UpdateFileUsersProps {
 }
 declare interface DeleteFileProps {
   fileId: string;
-  bucketFileId: string;
+  storagePath: string;
   path: string;
 }
 
@@ -49,7 +82,7 @@ declare interface FileUploaderProps {
 }
 
 declare interface MobileNavigationProps {
-  ownerId: string;
+  id: string;
   accountId: string;
   fullName: string;
   avatar: string;
@@ -70,7 +103,7 @@ declare interface ThumbnailProps {
 }
 
 declare interface ShareInputProps {
-  file: Models.Document;
-  onInputChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  file: FileDocument;
+  onInputChange: (emails: string[]) => void;
   onRemove: (email: string) => void;
 }

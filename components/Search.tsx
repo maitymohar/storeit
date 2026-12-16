@@ -6,7 +6,6 @@ import Image from "next/image";
 import { Input } from "@/components/ui/input";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { getFiles } from "@/lib/actions/file.actions";
-import { Models } from "node-appwrite";
 import Thumbnail from "@/components/Thumbnail";
 import FormattedDateTime from "@/components/FormattedDateTime";
 import { useDebounce } from "use-debounce";
@@ -14,7 +13,7 @@ const Search = () => {
   const [query, setQuery] = useState("");
   const searchParams = useSearchParams();
   const searchQuery = searchParams.get("query") || "";
-  const [results, setResults] = useState<Models.Document[]>([]);
+  const [results, setResults] = useState<FileDocument[]>([]);
   const [open, setOpen] = useState(false);
   const router = useRouter();
   const path = usePathname();
@@ -42,7 +41,7 @@ const Search = () => {
     }
   }, [searchQuery]);
 
-  const handleClickItem = (file: Models.Document) => {
+  const handleClickItem = (file: FileDocument) => {
     setOpen(false);
     setResults([]);
 
@@ -73,7 +72,7 @@ const Search = () => {
               results.map((file) => (
                 <li
                   className="flex items-center justify-between"
-                  key={file.$id}
+                  key={file.id}
                   onClick={() => handleClickItem(file)}
                 >
                   <div className="flex cursor-pointer items-center gap-4">
@@ -89,7 +88,7 @@ const Search = () => {
                   </div>
 
                   <FormattedDateTime
-                    date={file.$createdAt}
+                    date={file.createdAt}
                     className="caption line-clamp-1 text-light-200"
                   />
                 </li>

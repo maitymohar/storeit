@@ -18,7 +18,7 @@ import FileUploader from "@/components/FileUploader";
 import { signOutUser } from "@/lib/actions/user.actions";
 
 interface Props {
-  $id: string;
+  id: string;
   accountId: string;
   fullName: string;
   avatar: string;
@@ -26,7 +26,7 @@ interface Props {
 }
 
 const MobileNavigation = ({
-  $id: ownerId,
+  id: ownerId,
   accountId,
   fullName,
   avatar,
