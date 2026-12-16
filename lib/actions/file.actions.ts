@@ -26,32 +26,58 @@ const handleError = (error: unknown, message: string) => {
 const sanitizeStorageFileName = (fileName: string) =>
   fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
 
-export const uploadFile = async ({ file, path }: UploadFileProps) => {
+export const createSignedUploadUrl = async ({
+  fileName,
+}: {
+  fileName: string;
+}) => {
   const supabase = await createSessionClient();
 
   try {
     const currentUser = await getCurrentUser();
     if (!currentUser) throw new Error("User is not authenticated.");
 
-    const storagePath = `${currentUser.id}/${crypto.randomUUID()}-${sanitizeStorageFileName(file.name)}`;
-    const fileBuffer = Buffer.from(await file.arrayBuffer());
+    const storagePath = `${currentUser.id}/${crypto.randomUUID()}-${sanitizeStorageFileName(fileName)}`;
 
-    const { error: uploadError } = await supabase.storage
+    const { data, error } = await supabase.storage
       .from(supabaseConfig.bucketId)
-      .upload(storagePath, fileBuffer, {
-        contentType: file.type || "application/octet-stream",
-        upsert: false,
-      });
+      .createSignedUploadUrl(storagePath);
 
-    if (uploadError) throw uploadError;
+    if (error || !data) throw error || new Error("Failed to create upload URL");
 
-    const { type, extension } = getFileType(file.name);
+    return parseStringify({
+      storagePath,
+      token: data.token,
+      signedUrl: data.signedUrl,
+    });
+  } catch (error) {
+    handleError(error, "Failed to create signed upload URL");
+  }
+};
+
+export const createFileRecord = async ({
+  fileName,
+  fileSize,
+  storagePath,
+  path,
+}: CreateFileRecordProps) => {
+  const supabase = await createSessionClient();
+
+  try {
+    const currentUser = await getCurrentUser();
+    if (!currentUser) throw new Error("User is not authenticated.");
+
+    if (!storagePath.startsWith(`${currentUser.id}/`)) {
+      throw new Error("Invalid storage path for current user.");
+    }
+
+    const { type, extension } = getFileType(fileName);
     const fileRecord = {
       type,
-      name: file.name,
+      name: fileName,
       url: constructFileUrl(storagePath),
       extension,
-      size: file.size,
+      size: fileSize,
       owner_id: currentUser.id,
       account_id: currentUser.id,
       users: [],
@@ -74,7 +100,7 @@ export const uploadFile = async ({ file, path }: UploadFileProps) => {
     revalidatePath(path);
     return parseStringify(mapFileRow(newFile as FileRow));
   } catch (error) {
-    handleError(error, "Failed to upload file");
+    handleError(error, "Failed to save file metadata");
   }
 };
 

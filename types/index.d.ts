@@ -46,10 +46,10 @@ declare interface SearchParamProps {
   searchParams?: Promise<{ [key: string]: string | string[] | undefined }>;
 }
 
-declare interface UploadFileProps {
-  file: File;
-  ownerId: string;
-  accountId: string;
+declare interface CreateFileRecordProps {
+  fileName: string;
+  fileSize: number;
+  storagePath: string;
   path: string;
 }
 declare interface GetFilesProps {

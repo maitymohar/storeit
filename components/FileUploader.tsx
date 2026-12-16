@@ -9,7 +9,12 @@ import Image from "next/image";
 import Thumbnail from "@/components/Thumbnail";
 import { MAX_FILE_SIZE } from "@/constants";
 import { useToast } from "@/hooks/use-toast";
-import { uploadFile } from "@/lib/actions/file.actions";
+import {
+  createFileRecord,
+  createSignedUploadUrl,
+} from "@/lib/actions/file.actions";
+import { createClient } from "@/lib/supabase/client";
+import { supabaseConfig } from "@/lib/supabase/config";
 import { usePathname } from "next/navigation";
 
 interface Props {
@@ -44,20 +49,53 @@ const FileUploader = ({ ownerId, accountId, className }: Props) => {
           });
         }
 
-        return uploadFile({ file, ownerId, accountId, path }).then(
-          (uploadedFile) => {
-            if (uploadedFile) {
-              setFiles((prevFiles) =>
-                prevFiles.filter((f) => f.name !== file.name),
-              );
-            }
-          },
-        );
+        try {
+          const { storagePath, token } = await createSignedUploadUrl({
+            fileName: file.name,
+          });
+
+          const supabase = createClient();
+          const { error: uploadError } = await supabase.storage
+            .from(supabaseConfig.bucketId)
+            .uploadToSignedUrl(storagePath, token, file, {
+              contentType: file.type || "application/octet-stream",
+            });
+
+          if (uploadError) throw uploadError;
+
+          const uploadedFile = await createFileRecord({
+            fileName: file.name,
+            fileSize: file.size,
+            storagePath,
+            path,
+          });
+
+          if (uploadedFile) {
+            setFiles((prevFiles) =>
+              prevFiles.filter((f) => f.name !== file.name),
+            );
+          }
+        } catch {
+          setFiles((prevFiles) =>
+            prevFiles.filter((f) => f.name !== file.name),
+          );
+
+          toast({
+            description: (
+              <p className="body-2 text-white">
+                Failed to upload{" "}
+                <span className="font-semibold">{file.name}</span>. Please try
+                again.
+              </p>
+            ),
+            className: "error-toast",
+          });
+        }
       });
 
       await Promise.all(uploadPromises);
     },
-    [ownerId, accountId, path],
+    [path, toast],
   );
 
   const { getRootProps, getInputProps } = useDropzone({ onDrop });
